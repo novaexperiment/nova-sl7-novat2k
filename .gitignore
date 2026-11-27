@@ -1,1 +1,5 @@
 jointfit_novat2k/
+.DS_Store
+*~
+data/
+output/
