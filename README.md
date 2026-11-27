@@ -1,68 +1,136 @@
 # nova-sl7-novat2k
 
-Dockerfile for the packaging the jointfit_novat2k repository and various glue
-code into a container providing the NOvA likelihood evaluation for the nova/t2k
+Dockerfile for packaging the jointfit_novat2k repository and various glue
+code into a container providing the NOvA likelihood evaluation for the NOvA-T2K
 joint fit.
 
-# Instructions for building docker image locally
+# Building the image
 
 You may also use podman by simply replacing "docker" with "podman" throughout.
 
-    # Clone this repository
-    git clone git@github.com:novaexperiment/nova-sl7-novat2k.git
-    cd nova-sl7-novat2k
-
-    # Fetch the fitting code which we are packaging, among other things
-    # (--recurse-submodules also fetches its extern/OscLib and extern/nudock-schemas)
-    git clone -b feature/nudock_2024Ana --recurse-submodules git@github.com:novaexperiment/jointfit_novat2k
-
-    # Build container using the default Dockerfile
-    # If you are trying to pick up an updated external repository you may need --no-cache
-    docker build -t ghcr.io/novaexperiment/nova-sl7-novat2k .
-
-    # Upload the resulting image to dockerhub
-    docker login ghcr.io
-    docker push ghcr.io/novaexperiment/nova-sl7-novat2k:latest
-    docker logout
-
-To create a .sif file without going via dockerhub:
-
-    docker save <image_id> -o img.tar
-    singularity build img.sif img.tar
-
-# Quicl local run & test
-For a quick run locally:
-
 ```bash
-# Fetch everything
+# Clone this repository
 git clone git@github.com:novaexperiment/nova-sl7-novat2k.git
 cd nova-sl7-novat2k
-git clone --recurse-submodules git@github.com:novaexperiment/jointfit_novat2k
 
-# Build container & a writable image
-docker build --no-cache -t novat1k_test .
+# Fetch the fitting code which we are packaging, among other things
+# (--recurse-submodules also fetches its extern/OscLib and extern/nudock-schemas)
+git clone -b feature/nudock_2024Ana --recurse-submodules git@github.com:novaexperiment/jointfit_novat2k
+
+# Build the image (add --no-cache to pick up updated external repositories, e.g. NuDock)
+docker build --platform linux/amd64 -t novat2k_test .
+```
+
+The image is built for `linux/amd64`, the architecture of the HPC clusters the
+server runs on. On an x86 Linux machine the flag changes nothing; on an
+Apple-silicon Mac, Docker builds and runs the image under emulation, which is
+slower but gives the same image the clusters use. A native `linux/arm64` image
+also builds, for faster local tests (build with `--platform linux/arm64`, run
+the Docker scripts with `DOCKER_PLATFORM=linux/arm64`), but never push it.
+
+On Linux, if your user ID is not 1000, also pass `--build-arg MYUID=$(id -u)`,
+so that the container user `nova` can write to host directories mounted into
+the container (e.g. `./output` of `run_fakedata_docker.sh`). Docker Desktop on
+a Mac does not need this.
+
+To upload the image to the registry:
+
+```bash
+docker tag novat2k_test ghcr.io/novaexperiment/nova-sl7-novat2k:latest
+docker login ghcr.io
+docker push ghcr.io/novaexperiment/nova-sl7-novat2k:latest
+docker logout
+```
+
+Pushing to `ghcr.io/novaexperiment` needs write access to the packages of the
+novaexperiment GitHub organisation. Without it, push to the registry of your
+own GitHub account instead, preferably with a dated tag such as `2026-10-01`
+so that a cluster job can pin the exact image:
+
+```bash
+docker tag novat2k_test ghcr.io/<github-user>/nova-sl7-novat2k:<tag>
+docker login ghcr.io -u <github-user>   # password: a personal access token with write:packages
+docker push ghcr.io/<github-user>/nova-sl7-novat2k:<tag>
+
+# then, on the cluster
+singularity pull image.sif docker://ghcr.io/<github-user>/nova-sl7-novat2k:<tag>
+```
+
+A newly pushed package is private: either make it public in its package
+settings on GitHub, or pull with `singularity pull --docker-login ...`.
+
+To make the Singularity image `image.sif` used by the scripts below:
+
+```bash
+# from the local Docker image, as a writable folder that you can easily edit
+# (swap out the schemas, recompile the software etc.)
 singularity build --sandbox image.sif docker-daemon://novat2k_test:latest
+
+# or from the registry, e.g. on a cluster (or your own registry, see above)
+singularity build image.sif docker://ghcr.io/novaexperiment/nova-sl7-novat2k:latest
+
+# or via a file, e.g. to copy it to a machine without Docker
+docker save novat2k_test -o img.tar
+singularity build image.sif docker-archive://img.tar
 ```
 
-The created `image.sif` will be a folder that you can easily edit if needed (swap out the schemas, recompile the software etc).
+# Fit inputs
 
-You can run test by starting the server:
+The NOvA fit inputs are not in the image: the scripts below mount them into the
+container at run time, the MC at `/jf_mc` and the data at `/jf_data`. They are
+on CVMFS:
+
+    /cvmfs/nova.osgstorage.org/analysis/novat2k/jf_2/fit_inputs/v0/
+        jf_mc/                                   pred_fhc, pred_rhc and cosm .container.root
+        jf_data_asimov0/ ... jf_data_asimov5/    data.container.root, one Asimov point each
+
+The scripts use `jf_data_asimov5` by default. Other data can also be generated
+in the running server with `/set_asimov_point`, see
+[Server endpoints](#server-endpoints).
+
+# Running with Singularity (Linux with CVMFS)
 
 ```bash
-./run_container.sh
+./run_container.sh                       # start the server
+./run_client.sh                          # in a second terminal: test client
+singularity shell --writable image.sif   # shell inside the image, e.g. to rebuild the software
+./run_fakedata.sh image.sif [label] ...  # make a fake-data file, see the script header
 ```
 
-And the client:
+# Running with Docker (any machine)
+
+For machines without Singularity, e.g. a Mac. The scripts use the image
+`novat2k_test` and take the fit inputs from CVMFS when it is mounted, otherwise
+from local copies in `./data/jf_mc` and `./data/jf_data` (copy commands in the
+header of `run_container_docker.sh`).
 
 ```bash
-./run_client.sh
+./run_container_docker.sh            # start the server, in the container nova_server
+
+# in a second terminal, against the running server:
+./run_client_docker.sh               # test client
+./run_test_asimov_docker.sh          # /set_asimov_point
+./run_test_nsi_docker.sh             # NSI parameters
+./run_test_spectra_docker.sh         # /get_data_spectrum and /get_mc_spectrum
+./run_test_get_parameters_docker.sh  # /get_parameters
+./run_eval_docker.sh                 # chi2 at fixed points (eval_chisq.C), to compare with novasoft
+
+# no server needed:
+./run_fakedata_docker.sh [label] ... # make a fake-data file in ./output, see the script header
 ```
 
-to enter the container environment (can be useful if you want to e.g. rebuild software for tests):
+Each `run_test_*` script must end with `ALL CHECKS PASSED`. The tests connect
+with the NuDock defaults (`localhost`, port 1234).
 
-```bash
-singularity shell --writable image.sif
-```
+Optional environment variables:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `DOCKER_PLATFORM` | `linux/amd64` | must match the `--platform` of the build |
+| `JF_MC_DIR`, `JF_DATA_DIR` | CVMFS if mounted, else `./data/jf_mc`, `./data/jf_data` | fit inputs on the host |
+| `NUDOCK_SCHEMAS_DIR` | the schemas in the image | host directory of schemas to use instead, see [Schemas](#schemas) |
+| `NUDOCK_COMM`, `NUDOCK_PORT` | `localhost`, `1234` | `localhost` or `unix` (socket `/tmp/nudock_<port>.sock`) and the port, for the server and `run_client_docker.sh` |
+| `NUDOCK_VERBOSITY` | `info` | log level of the server and `run_client_docker.sh`: `error`, `warning`, `info` or `debug` |
 
 # Server endpoints
 
