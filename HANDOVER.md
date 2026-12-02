@@ -1,4 +1,4 @@
-# Handover: NOvA likelihood server for the NOvA-T2K joint fit
+# NOvA likelihood server for the NOvA-T2K joint fit: To-Do's
 
 State as of 2026-12-02. Delete this file (or move what is left into the PR
 description) when merging `feature/nudock`.
