@@ -59,21 +59,6 @@ singularity pull image.sif docker://ghcr.io/<github-user>/nova-sl7-novat2k:<tag>
 A newly pushed package is private: either make it public in its package
 settings on GitHub, or pull with `singularity pull --docker-login ...`.
 
-To make the Singularity image `image.sif` used by the scripts below:
-
-```bash
-# from the local Docker image, as a writable folder that you can easily edit
-# (swap out the schemas, recompile the software etc.)
-singularity build --sandbox image.sif docker-daemon://novat2k_test:latest
-
-# or from the registry, e.g. on a cluster (or your own registry, see above)
-singularity build image.sif docker://ghcr.io/novaexperiment/nova-sl7-novat2k:latest
-
-# or via a file, e.g. to copy it to a machine without Docker
-docker save novat2k_test -o img.tar
-singularity build image.sif docker-archive://img.tar
-```
-
 # Fit inputs
 
 The NOvA fit inputs are not in the image: the scripts below mount them into the
